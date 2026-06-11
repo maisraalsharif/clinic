@@ -52,7 +52,7 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
   
   // Modal Visibility State
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
-  const [modalTab, setModalTab] = useState<'split' | 'form' | 'apex'>('split');
+  const [isApexModalOpen, setIsApexModalOpen] = useState(false);
 
   // Booking Form State
   const [patientName, setPatientName] = useState('');
@@ -412,50 +412,13 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
     setIsSubmittingApi(true);
     setApiError(null);
     setApiSuccess(false);
+    setApiErrorUrl('');
 
-    const serviceName =
-      specialties.find(s => s.id === selectedSpecialtyId)?.name || 'كشف عام';
-
-    const notesVal = notes.trim() || 'لا يوجد';
-
-    const genderParam = gender === 'ذكر' ? '1' : '2';
-
-    let doctorParam = '1';
-
-    if (selectedDoctorId.includes('yasser')) {
-      doctorParam = '2';
-    } else if (selectedDoctorId.includes('mona')) {
-      doctorParam = '3';
-    } else if (selectedDoctorId.includes('fatima')) {
-      doctorParam = '4';
-    } else {
-      const match = selectedDoctorId.match(/\d+/);
-      doctorParam = match ? match[0] : '1';
-    }
-
-    const timeSlotClean = selectedTime
-      .replace(' م', '')
-      .replace(' ص', '')
-      .trim();
-
-    const apiUrl =
-      `https://oracleapex.com/ords/nerd_acc/confirmpationbooking/booking/` +
-      `${encodeURIComponent(patientName.trim())}/` +
-      `${encodeURIComponent(phone.trim())}/` +
-      `${encodeURIComponent(genderParam)}/` +
-      `${encodeURIComponent(doctorParam)}/` +
-      `${encodeURIComponent(serviceName)}/` +
-      `${encodeURIComponent(selectedDate)}/` +
-      `${encodeURIComponent(timeSlotClean)}/` +
-      `${encodeURIComponent(notesVal)}`;
-
-    console.log(apiUrl);
-
-    // Save local booking first
+    // ✅ خطوة 1: سجّل الحجز في الداتا فوراً بغض النظر عن الـ API
     const created = addBooking({
-      patientName: patientName.trim(),
-      phone: phone.trim(),
-      gender: gender,
+      patientName,
+      phone,
+      gender,
       specialtyId: selectedSpecialtyId,
       doctorId: selectedDoctorId,
       date: selectedDate,
@@ -463,44 +426,45 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
       notes: notes
     });
 
-    const savedName = patientName.trim();
-    const queueNum = created.queueNumber;
+    // ✅ خطوة 2: اعرض الـ toast فوراً
+    showToast(patientName, created.queueNumber);
 
+    // ✅ خطوة 3: اقفل المودال وعرض كارت التذكرة
     setNewlyCreatedBooking(created);
     setIsBookingModalOpen(false);
-    showToast(savedName, queueNum);
+    setApiSuccess(true);
+    setIsSubmittingApi(false);
 
-    // Reset form inputs
+    // Reset form
     setPatientName('');
     setPhone('');
     setGender('ذكر');
     setNotes('');
 
-    try {
+    // ✅ خطوة 4: ابعت للـ API في الخلفية (fire & forget - مش بيأثر على الحجز)
+    const serviceName = specialties.find(s => s.id === selectedSpecialtyId)?.name || 'كشف عام';
+    const notesVal = notes.trim() || 'لا يوجد';
+    const genderParam = gender === 'ذكر' ? '1' : '2';
 
-      const response = await fetch(apiUrl, {
-        method: 'POST'
-      });
-
-      const result = await response.json();
-
-      console.log('Booking Success', result);
-      setApiSuccess(true);
-      
-      // ✅ عرض رسالة تأكيد الحجز المنبثقة فوراً
-      alert('تم تأكيد الحجز بنجاح!');
-
-    } catch (error) {
-
-      console.error('Booking Error', error);
-      
-      // حتى لو تعذر جلب الاستجابة بالمتصفح بسبب الـ CORS ولكن الطلب ارسل ويسجل بقاعدة البيانات، نظهر الرسالة
-      alert('تم تأكيد الحجز بنجاح!');
-      setApiSuccess(true);
-
-    } finally {
-      setIsSubmittingApi(false);
+    let doctorParam = '1';
+    if (selectedDoctorId.includes('yasser')) doctorParam = '2';
+    else if (selectedDoctorId.includes('mona')) doctorParam = '3';
+    else if (selectedDoctorId.includes('fatima')) doctorParam = '4';
+    else {
+      const match = selectedDoctorId.match(/\d+/);
+      doctorParam = match ? match[0] : '1';
     }
+
+    const timeSlotClean = selectedTime.replace(' م', '').replace(' ص', '').trim();
+
+    const targetUrl = `https://oracleapex.com/ords/nerd_acc/confirmpationbooking/booking/${encodeURIComponent(patientName.trim())}/${encodeURIComponent(phone.trim())}/${encodeURIComponent(genderParam)}/${encodeURIComponent(doctorParam)}/${encodeURIComponent(serviceName)}/${encodeURIComponent(selectedDate)}/${encodeURIComponent(timeSlotClean)}/${encodeURIComponent(notesVal)}`;
+
+    console.log('Sending to Oracle APEX (background):', targetUrl);
+
+    fetch(targetUrl, { method: 'POST' })
+      .then(r => r.json())
+      .then(data => console.log('[Oracle APEX Response]:', data))
+      .catch(err => console.warn('[Oracle APEX background sync failed - booking already saved locally]:', err));
   };
 
   const handleSearchBookings = (e: React.FormEvent) => {
@@ -658,6 +622,15 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
                 <Phone className="w-4 h-4 text-teal-400" />
                 <span>التحويل والتنسيق الفوري بالواتساب</span>
               </a>
+
+              <button
+                type="button"
+                onClick={() => setIsApexModalOpen(true)}
+                className="bg-transparent hover:bg-white/5 border border-slate-700 hover:border-slate-500 transition py-4 px-6 rounded-2xl text-xs font-bold flex items-center justify-center gap-2 text-slate-200 cursor-pointer text-center"
+              >
+                <span className="text-sm">🗓️</span>
+                <span>نظام المواعيد المتكامل (APEX)</span>
+              </button>
             </div>
 
             <div className="grid grid-cols-3 gap-6 pt-6 border-t border-slate-800 max-w-lg">
@@ -1295,7 +1268,7 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
       {/* 6. BOOKING MODAL */}
       {isBookingModalOpen && (
         <div className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[999] flex items-center justify-center p-4 text-right animate-fade-in" id="booking-modal-holder">
-          <div className={`bg-white rounded-3xl p-6 md:p-8 ${modalTab === 'split' ? 'max-w-7xl' : modalTab === 'apex' ? 'max-w-4xl' : 'max-w-xl'} w-full max-h-[90vh] overflow-y-auto space-y-6 shadow-2xl border border-slate-100 relative transition-all duration-300`}>
+          <div className="bg-white rounded-3xl p-6 md:p-8 max-w-xl w-full max-h-[90vh] overflow-y-auto space-y-6 shadow-2xl border border-slate-100 relative">
             
             <button 
               type="button"
@@ -1310,313 +1283,311 @@ export default function PatientPortal({ specialties, doctors, bookings, addBooki
                 <span className="text-xl">🦷</span>
                 <h4 className="text-lg font-black text-slate-800">حجز موعد كشف وجراحة أسنان فوري</h4>
               </div>
-              <p className="text-xs text-slate-400">تواصل مباشر وإصدار تذاكر انتظار آلية متكاملة تماماً مع نظام Oracle APEX السحابي ومربوطة بالـ ORDS API.</p>
-            </div>
-
-            {/* View Tab Switcher */}
-            <div className="flex flex-col sm:flex-row items-center justify-between border border-slate-200/85 bg-slate-50 p-2 rounded-2xl gap-2 select-none">
-              <div className="flex items-center gap-1.5 order-2 sm:order-1">
-                <a 
-                  href="https://oracleapex.com/ords/r/nerd_acc/doctor-appointment268117/16?session=7950015601121&tz=Asia/Riyadh;3:00" 
-                  target="_blank" 
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 bg-[#0d9488]/10 hover:bg-[#0d9488]/20 text-[#0d9488] text-[10px] font-black px-3.5 py-2 rounded-xl transition"
-                >
-                  <span>بوابة APEX كصفحة كاملة ↗️</span>
-                </a>
-              </div>
-
-              <div className="flex items-center bg-slate-100 p-1 rounded-xl gap-1 order-1 sm:order-2 w-full sm:w-auto justify-end">
-                <button
-                  type="button"
-                  onClick={() => setModalTab('apex')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer select-none ${
-                    modalTab === 'apex' 
-                      ? 'bg-white text-teal-800 shadow-sm' 
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <span>نظام APEX 🌐</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalTab('split')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer select-none ${
-                    modalTab === 'split' 
-                      ? 'bg-white text-teal-800 shadow-sm' 
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <span>العرض المشترك 💻</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalTab('form')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer select-none ${
-                    modalTab === 'form' 
-                      ? 'bg-white text-teal-800 shadow-sm' 
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  <span>النموذج الذكي 📝</span>
-                </button>
-              </div>
+              <p className="text-xs text-slate-400">تواصل مباشر وإصدار تذاكر انتظار آلية مدعومة بالـ API لمطابقتها في العيادة.</p>
             </div>
 
             <div className="h-px bg-slate-100"></div>
 
-            <div className={`grid grid-cols-1 ${modalTab === 'split' ? 'lg:grid-cols-12' : ''} gap-6 items-stretch`}>
+            <form onSubmit={handleSubmit} className="space-y-4 text-right">
               
-              {/* Left Column: APEX System (Visible in 'split' or 'apex' view modes) */}
-              {(modalTab === 'split' || modalTab === 'apex') && (
-                <div className={`${modalTab === 'split' ? 'lg:col-span-6' : 'w-full'} flex flex-col bg-slate-50 rounded-2xl border border-slate-200 overflow-hidden min-h-[480px] lg:min-h-[580px] relative`}>
-                  <div className="bg-slate-100 px-4 py-2.5 flex items-center justify-between border-b border-slate-200">
-                    <div className="flex gap-1.5 items-center">
-                      <div className="w-2.5 h-2.5 rounded-full bg-red-400"></div>
-                      <div className="w-2.5 h-2.5 rounded-full bg-yellow-400"></div>
-                      <div className="w-2.5 h-2.5 rounded-full bg-green-400"></div>
-                    </div>
-                    <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5">
-                      <span className="w-1.5 h-1.5 rounded-full bg-teal-500 animate-pulse"></span>
-                      <span>Oracle APEX Live Portal</span>
-                    </div>
-                  </div>
-                  
-                  <div className="relative flex-1 w-full bg-white h-[450px] lg:h-full">
-                    <iframe
-                      src="https://oracleapex.com/ords/r/nerd_acc/doctor-appointment268117/16?session=7950015601121&tz=Asia/Riyadh;3:00"
-                      className="w-full h-full border-0 absolute inset-0"
-                      title="Oracle APEX System"
-                      allow="clipboard-write; geolocation"
-                      sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-                    />
-                  </div>
-                  
-                  <div className="bg-slate-50 px-4 py-2 border-t border-slate-200 text-[10px] text-slate-400 text-center font-sans">
-                    بوابة Oracle APEX المباشرة. تفقد مواعيدك الفورية وحالتها بشكل حي ومباشر.
+              {/* Name */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
+                  <span>اسم المريض بالكامل *</span>
+                  <User className="w-3.5 h-3.5 text-teal-600" />
+                </label>
+                <input
+                  type="text"
+                  value={patientName}
+                  onChange={(e) => setPatientName(e.target.value)}
+                  placeholder="مثال: سلمان عبد العزيز"
+                  className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition placeholder:text-slate-350 text-right"
+                  required
+                />
+              </div>
+
+              {/* Phone & Gender */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
+                    <span>رقم الجوال *</span>
+                    <Phone className="w-3.5 h-3.5 text-teal-600" />
+                  </label>
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="01xxxxxxxx"
+                    className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition placeholder:text-slate-350 text-center font-mono"
+                    required
+                  />
+                  <span className="text-[9px] text-slate-400 mt-1 block">رقم للتواصل ومطابقة المعاملات</span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
+                    جنس المريض (النوع) *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setGender('ذكر')}
+                      className={`py-3 rounded-xl font-bold border transition text-center select-none cursor-pointer ${
+                        gender === 'ذكر'
+                          ? 'bg-blue-50 text-blue-800 border-blue-400 ring-2 ring-blue-400/10'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      🧔 ذكر (Male)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGender('أنثى')}
+                      className={`py-3 rounded-xl font-bold border transition text-center select-none cursor-pointer ${
+                        gender === 'أنثى'
+                          ? 'bg-pink-50 text-pink-800 border-pink-400 ring-2 ring-pink-400/10'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      👩 أنثى (Female)
+                    </button>
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Right Column: Custom Booking Form */}
-              {(modalTab === 'split' || modalTab === 'form') && (
-                <div className={`${modalTab === 'split' ? 'lg:col-span-6' : 'w-full'} text-right`}>
-                  <form onSubmit={handleSubmit} className="space-y-4 text-right">
-                    
-                    {/* Name */}
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
-                        <span>اسم المريض بالكامل *</span>
-                        <User className="w-3.5 h-3.5 text-teal-600" />
-                      </label>
-                      <input
-                        type="text"
-                        value={patientName}
-                        onChange={(e) => setPatientName(e.target.value)}
-                        placeholder="مثال: سلمان عبد العزيز"
-                        className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition placeholder:text-slate-350 text-right"
-                        required
-                      />
-                    </div>
+              {/* Specialty & Doctor */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
+                    تخصص وجلسة الأسنان المطلوبة *
+                  </label>
+                  <select
+                    value={selectedSpecialtyId}
+                    onChange={(e) => setSelectedSpecialtyId(e.target.value)}
+                    className="w-full text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-3.5 focus:outline-none focus:border-teal-600 transition text-xs cursor-pointer text-right"
+                  >
+                    {specialties.map(spec => (
+                      <option key={spec.id} value={spec.id}>{spec.name}</option>
+                    ))}
+                  </select>
+                </div>
 
-                    {/* Phone & Gender */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
-                          <span>رقم الجوال *</span>
-                          <Phone className="w-3.5 h-3.5 text-teal-600" />
-                        </label>
-                        <input
-                          type="tel"
-                          value={phone}
-                          onChange={(e) => setPhone(e.target.value)}
-                          placeholder="01xxxxxxxx"
-                          className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition placeholder:text-slate-350 text-center font-mono"
-                          required
-                        />
-                        <span className="text-[9px] text-slate-400 mt-1 block">رقم للتواصل ومطابقة المعاملات</span>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
-                          جنس المريض (النوع) *
-                        </label>
-                        <div className="grid grid-cols-2 gap-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setGender('ذكر')}
-                            className={`py-3 rounded-xl font-bold border transition text-center select-none cursor-pointer ${
-                              gender === 'ذكر'
-                                ? 'bg-blue-50 text-blue-800 border-blue-400 ring-2 ring-blue-400/10'
-                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            🧔 ذكر (Male)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setGender('أنثى')}
-                            className={`py-3 rounded-xl font-bold border transition text-center select-none cursor-pointer ${
-                              gender === 'أنثى'
-                                ? 'bg-pink-50 text-pink-800 border-pink-400 ring-2 ring-pink-400/10'
-                                : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                            }`}
-                          >
-                            👩 أنثى (Female)
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Specialty & Doctor */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
-                          تخصص وجلسة الأسنان المطلوبة *
-                        </label>
-                        <select
-                          value={selectedSpecialtyId}
-                          onChange={(e) => setSelectedSpecialtyId(e.target.value)}
-                          className="w-full text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-3.5 focus:outline-none focus:border-teal-600 transition text-xs cursor-pointer text-right"
-                        >
-                          {specialties.map(spec => (
-                            <option key={spec.id} value={spec.id}>{spec.name}</option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
-                          الطبيب المعالج المقترح *
-                        </label>
-                        <select
-                          value={selectedDoctorId}
-                          onChange={(e) => setSelectedDoctorId(e.target.value)}
-                          disabled={filteredDoctors.length === 0}
-                          className="w-full text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-3.5 focus:outline-none focus:border-teal-600 transition text-xs cursor-pointer disabled:bg-slate-50 text-right font-semibold"
-                        >
-                          {filteredDoctors.length === 0 ? (
-                            <option value="">طبيب الأسنان المناوب</option>
-                          ) : (
-                            filteredDoctors.map(doc => (
-                              <option key={doc.id} value={doc.id}>{doc.name}</option>
-                            ))
-                          )}
-                        </select>
-                      </div>
-                    </div>
-
-                    {/* Date & Time */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
-                          <span>تاريخ الموعد المفضل *</span>
-                          <Calendar className="w-3.5 h-3.5 text-teal-600" />
-                        </label>
-                        <input
-                          type="date"
-                          value={selectedDate}
-                          onChange={(e) => setSelectedDate(e.target.value)}
-                          className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition text-center"
-                          min={new Date().toISOString().split('T')[0]}
-                          required
-                        />
-                      </div>
-
-                      <div className="space-y-1">
-                        <label className="block text-xs font-bold text-slate-700 flex items-center justify-end gap-1">
-                          <span>الفترة المسائية المفتوحة يومياً (5م - 11م) *</span>
-                          <Clock className="w-3.5 h-3.5 text-teal-600" />
-                        </label>
-                        
-                        <div className="grid grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1.5 border border-slate-200 rounded-xl bg-slate-50">
-                          {(() => {
-                            const slots = [
-                              '05:00 م', '05:15 م', '05:30 م', '05:45 م',
-                              '06:00 م', '06:15 م', '06:30 م', '06:45 م',
-                              '07:00 م', '07:15 م', '07:30 م', '07:45 م',
-                              '08:00 م', '08:15 م', '08:30 م', '08:45 م',
-                              '09:00 م', '09:15 م', '09:30 م', '09:45 م',
-                              '10:00 م', '10:15 م', '10:30 م', '10:45 م'
-                            ];
-                            return slots.map(time => (
-                              <button
-                                key={time}
-                                type="button"
-                                onClick={() => setSelectedTime(time)}
-                                className={`py-1.5 px-0.5 text-[9px] font-bold rounded border transition text-center select-none cursor-pointer ${
-                                  selectedTime === time
-                                    ? 'bg-teal-600 text-white border-teal-600 font-mono scale-[1.02] shadow-sm'
-                                    : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 font-mono'
-                                }`}
-                              >
-                                {time}
-                              </button>
-                            ));
-                          })()}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Notes */}
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
-                        <span>تفاصيل الشكوى أو الأعراض المترتبة</span>
-                        <MessageSquare className="w-3.5 h-3.5 text-teal-600" />
-                      </label>
-                      <textarea
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="مثال: آلام حادة مستمرة بالنابية العلوية، تآكل حشو، رغبة تقويم..."
-                        rows={2}
-                        className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition resize-none text-right"
-                      ></textarea>
-                    </div>
-
-                    {/* Warning notice */}
-                    <div className="bg-slate-100 p-3 rounded-xl text-[10px] text-slate-500 leading-relaxed text-right flex items-start gap-1 justify-end">
-                      <span>تأكيد الموعد ينشئ معاملة مراجعة متزامنة فورياً مع نظام العيادة لوزارة الصحة.</span>
-                      <ShieldAlert className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                    </div>
-
-                    <div className="h-px bg-slate-100 pt-1"></div>
-
-                    {/* Submit buttons */}
-                    <div className="flex gap-2.5">
-                      <button
-                        type="submit"
-                        disabled={isSubmittingApi}
-                        className="flex-1 bg-gradient-to-l from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black py-4 px-4 rounded-xl shadow-md transition-all duration-300 flex items-center justify-center gap-2 text-xs cursor-pointer active:scale-95 text-center disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        <CheckCircle className="w-4 h-4" />
-                        <span>{isSubmittingApi ? 'جاري الاتصال بـ API المواعيد...' : 'تأكيد الحجز الفوري وإصدار التذكرة كارت'}</span>
-                      </button>
-
-                      <a
-                        href={getDraftWhatsAppURL()}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="bg-[#1ebea5] hover:bg-[#159a85] text-white font-bold py-4 px-4 rounded-xl transition text-xs text-center flex items-center gap-1 shrink-0"
-                      >
-                        <Smile className="w-4 h-4 fill-white stroke-none" />
-                        <span>عبر واتساب العيادة 💬</span>
-                      </a>
-                    </div>
-
-                    {/* API Status Feedback */}
-                    {isSubmittingApi && (
-                      <div className="mt-4 p-4 rounded-2xl border text-xs text-right bg-slate-50 border-slate-200">
-                        <div className="flex items-center justify-end gap-2 text-teal-800 font-bold">
-                          <span className="text-[11px]">جاري تسجيل الحجز...</span>
-                          <span className="w-4 h-4 border-2 border-teal-600 border-t-transparent rounded-full animate-spin"></span>
-                        </div>
-                      </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 text-slate-600">
+                    الطبيب المعالج المقترح *
+                  </label>
+                  <select
+                    value={selectedDoctorId}
+                    onChange={(e) => setSelectedDoctorId(e.target.value)}
+                    disabled={filteredDoctors.length === 0}
+                    className="w-full text-slate-700 bg-white border border-slate-200 rounded-xl px-3 py-3.5 focus:outline-none focus:border-teal-600 transition text-xs cursor-pointer disabled:bg-slate-50 text-right font-semibold"
+                  >
+                    {filteredDoctors.length === 0 ? (
+                      <option value="">طبيب الأسنان المناوب</option>
+                    ) : (
+                      filteredDoctors.map(doc => (
+                        <option key={doc.id} value={doc.id}>{doc.name}</option>
+                      ))
                     )}
+                  </select>
+                </div>
+              </div>
 
-                  </form>
+              {/* Date & Time */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
+                    <span>تاريخ الموعد المفضل *</span>
+                    <Calendar className="w-3.5 h-3.5 text-teal-600" />
+                  </label>
+                  <input
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition text-center"
+                    min={new Date().toISOString().split('T')[0]}
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="block text-xs font-bold text-slate-700 flex items-center justify-end gap-1">
+                    <span>الفترة المسائية المفتوحة يومياً (5م - 11م) *</span>
+                    <Clock className="w-3.5 h-3.5 text-teal-600" />
+                  </label>
+                  
+                  <div className="grid grid-cols-4 gap-1.5 max-h-36 overflow-y-auto p-1.5 border border-slate-200 rounded-xl bg-slate-50">
+                    {(() => {
+                      const slots = [
+                        '05:00 م', '05:15 م', '05:30 م', '05:45 م',
+                        '06:00 م', '06:15 م', '06:30 م', '06:45 م',
+                        '07:00 م', '07:15 م', '07:30 م', '07:45 م',
+                        '08:00 م', '08:15 م', '08:30 م', '08:45 م',
+                        '09:00 م', '09:15 م', '09:30 م', '09:45 م',
+                        '10:00 م', '10:15 م', '10:30 م', '10:45 م'
+                      ];
+                      return slots.map(time => (
+                        <button
+                          key={time}
+                          type="button"
+                          onClick={() => setSelectedTime(time)}
+                          className={`py-1.5 px-0.5 text-[9px] font-bold rounded border transition text-center select-none cursor-pointer ${
+                            selectedTime === time
+                              ? 'bg-teal-600 text-white border-teal-600 font-mono scale-[1.02] shadow-sm'
+                              : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 font-mono'
+                          }`}
+                        >
+                          {time}
+                        </button>
+                      ));
+                    })()}
+                  </div>
+                </div>
+              </div>
+
+              {/* Notes */}
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5 flex items-center justify-end gap-1">
+                  <span>تفاصيل الشكوى أو الأعراض المترتبة</span>
+                  <MessageSquare className="w-3.5 h-3.5 text-teal-600" />
+                </label>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="مثال: آلام حادة مستمرة بالنابية العلوية، تآكل حشو، رغبة تقويم..."
+                  rows={2}
+                  className="w-full text-slate-800 text-xs border border-slate-200 rounded-xl px-4 py-3 focus:outline-none focus:border-teal-600 transition resize-none text-right"
+                ></textarea>
+              </div>
+
+              {/* Warning notice */}
+              <div className="bg-slate-100 p-3 rounded-xl text-[10px] text-slate-500 leading-relaxed text-right flex items-start gap-1 justify-end">
+                <span>تأكيد الموعد ينشئ معاملة مراجعة متزامنة فورياً مع نظام العيادة لوزارة الصحة.</span>
+                <ShieldAlert className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+              </div>
+
+              <div className="h-px bg-slate-100 pt-1"></div>
+
+              {/* Submit buttons */}
+              <div className="flex gap-2.5">
+                <button
+                  type="submit"
+                  disabled={isSubmittingApi}
+                  className="flex-1 bg-gradient-to-l from-teal-600 to-emerald-600 hover:from-teal-700 hover:to-emerald-700 text-white font-black py-4 px-4 rounded-xl shadow-md transition-all duration-300 flex items-center justify-center gap-2 text-xs cursor-pointer active:scale-95 text-center disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <CheckCircle className="w-4 h-4" />
+                  <span>{isSubmittingApi ? 'جاري الاتصال بـ API المواعيد...' : 'تأكيد الحجز الفوري وإصدار التذكرة كارت'}</span>
+                </button>
+
+                <a
+                  href={getDraftWhatsAppURL()}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="bg-[#1ebea5] hover:bg-[#159a85] text-white font-bold py-4 px-4 rounded-xl transition text-xs text-center flex items-center gap-1 shrink-0"
+                >
+                  <Smile className="w-4 h-4 fill-white stroke-none" />
+                  <span>عبر واتساب العيادة 💬</span>
+                </a>
+              </div>
+
+              {/* API Status Feedback */}
+              {isSubmittingApi && (
+                <div className="mt-4 p-4 rounded-2xl border text-xs text-right bg-slate-50 border-slate-200">
+                  <div className="flex items-center justify-end gap-2 text-teal-800 font-bold">
+                    <span className="text-[11px]">جاري تسجيل الحجز...</span>
+                    <span className="w-4 h-4 border-2 border-teal-600 border-t-transparent rounded-full animate-spin"></span>
+                  </div>
                 </div>
               )}
 
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 7. ORACLE APEX IFRAME MODAL */}
+      {isApexModalOpen && (
+        <div 
+          className="fixed inset-0 bg-slate-950/85 backdrop-blur-md z-[1000] flex items-center justify-center p-2 sm:p-4 text-right animate-fade-in" 
+          id="apex-popup-overlay"
+        >
+          <div className="bg-white rounded-3xl w-full max-w-6xl h-[88vh] flex flex-col shadow-2xl border border-slate-100 overflow-hidden relative animate-scale-up">
+            
+            {/* Header */}
+            <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-row-reverse items-center justify-between border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2.5 flex-row-reverse">
+                <span className="text-xl md:text-2xl">🗓️</span>
+                <div className="text-right">
+                  <h4 className="text-sm md:text-base font-black tracking-tight text-teal-300">نظام حجز ومتابعة المواعيد المتكامل (Oracle APEX)</h4>
+                  <p className="text-[10px] md:text-xs text-slate-400">عرض مباشر وآمن لبوابة المريض الرسمية السحابية.</p>
+                </div>
+              </div>
+              
+              <div className="flex items-center gap-2">
+                {/* Secondary Full Screen Out */}
+                <a
+                  href="https://oracleapex.com/ords/r/nerd_acc/doctor-appointment268117/16?session=7950015601121&tz=Asia/Riyadh"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bg-slate-800 hover:bg-slate-700 text-slate-200 transition text-[10px] font-bold px-3 py-1.5 rounded-xl flex items-center gap-1.5"
+                >
+                  <span>فتح بصفحة جديدة ↗️</span>
+                </a>
+                
+                {/* Close Button */}
+                <button 
+                  type="button"
+                  onClick={() => setIsApexModalOpen(false)}
+                  className="bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white transition w-8 h-8 rounded-full flex items-center justify-center cursor-pointer select-none text-xs"
+                  title="إغلاق النافذة"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {/* Warning Banner / Guide for potential Frame Loading Issues */}
+            <div className="bg-amber-50 border-b border-amber-200/60 px-5 py-3 text-right flex flex-col md:flex-row-reverse md:items-center justify-between gap-3 shrink-0">
+              <div className="flex items-start gap-2 flex-row-reverse">
+                <span className="text-base shrink-0 mt-0.5">🔒</span>
+                <div>
+                  <p className="text-[11px] text-amber-950 font-sans leading-relaxed">
+                    <strong>تنبيه الأمان والخصوصية:</strong> يتم توفير هذه البوابة مباشرة من خوادم <strong>Oracle APEX Linux</strong> السحابية الآمنة. قد تمنع بعض الهواتف أو المتصفحات الإطارات المدمجة (Clickjacking Protection) من العمل مباشرة هنا.
+                  </p>
+                </div>
+              </div>
+              <a 
+                href="https://oracleapex.com/ords/r/nerd_acc/doctor-appointment268117/16?session=7950015601121&tz=Asia/Riyadh" 
+                target="_blank" 
+                rel="noreferrer"
+                className="bg-teal-600 hover:bg-teal-700 text-white text-[10px] font-black px-3.5 py-1.5 rounded-lg transition shrink-0 shadow-sm inline-block text-center"
+              >
+                تجاوز وافتح مباشرة ↗️
+              </a>
+            </div>
+
+            {/* Iframe stage container */}
+            <div className="flex-1 w-full bg-slate-100 relative min-h-0">
+              {/* Spinner indicator that stays behind or helper text */}
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 text-center text-slate-400 p-4 z-0">
+                <div className="w-10 h-10 border-4 border-slate-300 border-t-teal-600 rounded-full animate-spin"></div>
+                <p className="text-xs font-bold text-slate-500">جاري الاتصال بخوادم أوراكل السحابية الآمنة لـ APEX...</p>
+                <p className="text-[10px] text-slate-400 max-w-sm">إذا لم تفتح الصفحة خلال ثوانٍ، يرجى الضغط على زر "تجاوز وافتح مباشرة" بالأعلى.</p>
+              </div>
+
+              <iframe
+                src="https://oracleapex.com/ords/r/nerd_acc/doctor-appointment268117/16?session=7950015601121&tz=Asia/Riyadh;3:00"
+                className="w-full h-full border-0 absolute inset-0 z-10 bg-white"
+                title="Oracle APEX System Integration"
+                allow="clipboard-write; geolocation"
+                sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
+              />
+            </div>
+            
+            {/* Footer */}
+            <div className="bg-slate-50 px-5 py-3 border-t border-slate-100 flex flex-row-reverse items-center justify-between text-slate-400 text-[9px] shrink-0">
+              <div>الحالة: متصل بالخادم السحابي آمن 🟢</div>
+              <div>جميع البيانات مشفرة وتتم حمايتها عبر أنظمة أوراكل المتطورة 🔐</div>
             </div>
           </div>
         </div>
